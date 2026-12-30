@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   TextInput,
   Switch,
-  Alert,
   Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -33,10 +32,11 @@ import {
   ChevronRight,
 } from 'lucide-react-native';
 import { lightColors, darkColors, getGlassStyle, themeTokens } from '@/theme/tokens';
-import { useUserStore, useTripStore } from '@/store';
+import { useUserStore, useTripStore, MAX_TRUSTED_CONTACTS } from '@/store';
 import { TrustedContact } from '@/services/api';
 import { appStorage } from '@/services/storage';
 import { LiquidBackdrop } from '@/components/ui/LiquidGlass';
+import { showAppAlert, showAppConfirm } from '@/components/ui/AppDialog';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -56,6 +56,17 @@ export default function ProfileScreen() {
 
   const [customTimerInput, setCustomTimerInput] = useState(String(user.checkInTimeout));
 
+  useEffect(() => {
+    setProfileName(user.name);
+    setProfilePhone(user.phone);
+    setProfileEmail(user.email || '');
+  }, [user.name, user.phone, user.email]);
+
+  useEffect(() => {
+    setNormalPin(user.normalPin);
+    setDuressPin(user.duressPin);
+  }, [user.normalPin, user.duressPin]);
+
   const [contactModalOpen, setContactModalOpen] = useState(false);
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
   const [contactName, setContactName] = useState('');
@@ -67,11 +78,11 @@ export default function ProfileScreen() {
 
   const handleSaveProfile = () => {
     if (!profileName.trim()) {
-      Alert.alert('Required', 'Please enter your name.');
+      showAppAlert('Required', 'Please enter your name.', 'danger');
       return;
     }
     if (!profilePhone.trim()) {
-      Alert.alert('Required', 'Please enter your phone number.');
+      showAppAlert('Required', 'Please enter your phone number.', 'danger');
       return;
     }
     user.updateProfile({
@@ -80,20 +91,20 @@ export default function ProfileScreen() {
       email: profileEmail.trim(),
     });
     setIsEditingProfile(false);
-    Alert.alert('Profile Saved', 'Your Name and Phone Number have been saved to local storage.');
+    showAppAlert('Profile Saved', 'Your Name, Phone Number, and Email have been saved.', 'success');
   };
 
   const handleSavePins = () => {
     if (normalPin.length !== 4 || duressPin.length !== 4) {
-      Alert.alert('Error', 'PINs must be exactly 4 digits.');
+      showAppAlert('Error', 'PINs must be exactly 4 digits.', 'danger');
       return;
     }
     if (normalPin === duressPin) {
-      Alert.alert('Error', 'Safety Code (Normal PIN) and Duress PIN must be different for security.');
+      showAppAlert('Error', 'Safety Code (Normal PIN) and Duress PIN must be different for security.', 'danger');
       return;
     }
     user.updatePins(normalPin, duressPin);
-    Alert.alert('Security Saved', 'Your Safety Code and Duress PIN are securely saved to local storage.');
+    showAppAlert('Security Saved', 'Your Safety Code and Duress PIN are securely saved.', 'success');
   };
 
   const handleSelectTimer = (sec: number) => {
@@ -104,17 +115,26 @@ export default function ProfileScreen() {
   const handleSaveCustomTimer = () => {
     const parsed = parseInt(customTimerInput, 10);
     if (isNaN(parsed) || parsed < 10 || parsed > 300) {
-      Alert.alert('Invalid Timer', 'Please enter a timer duration between 10 and 300 seconds.');
+      showAppAlert('Invalid Timer', 'Please enter a timer duration between 10 and 300 seconds.', 'danger');
       return;
     }
     user.setCheckInTimeout(parsed);
-    Alert.alert(
+    showAppAlert(
       'Timer Updated',
-      `SOS emergency message timer set to ${parsed} seconds (${(parsed / 60).toFixed(1)} min).`
+      `SOS emergency message timer set to ${parsed} seconds (${(parsed / 60).toFixed(1)} min).`,
+      'success'
     );
   };
 
   const handleOpenAddContact = () => {
+    if (user.contacts.length >= MAX_TRUSTED_CONTACTS) {
+      showAppAlert(
+        'Limit Reached',
+        `You can register up to ${MAX_TRUSTED_CONTACTS} trusted emergency contacts.`,
+        'danger'
+      );
+      return;
+    }
     setEditingContactId(null);
     setContactName('');
     setContactPhone('');
@@ -138,7 +158,7 @@ export default function ProfileScreen() {
 
   const handleSaveContact = () => {
     if (!contactName.trim() || !contactPhone.trim()) {
-      Alert.alert('Required', 'Please enter contact name and phone number.');
+      showAppAlert('Required', 'Please enter contact name and phone number.', 'danger');
       return;
     }
 
@@ -151,13 +171,17 @@ export default function ProfileScreen() {
         notify_sms: contactNotifySms,
         notify_email: contactNotifyEmail,
       });
-      Alert.alert('Contact Updated', `${contactName} updated and saved to local storage.`);
+      showAppAlert('Contact Updated', `${contactName} updated and saved.`, 'success');
     } else {
-      if (user.contacts.length >= 6) {
-        Alert.alert('Limit Reached', 'You can register up to 6 trusted emergency contacts.');
+      if (user.contacts.length >= MAX_TRUSTED_CONTACTS) {
+        showAppAlert(
+          'Limit Reached',
+          `You can register up to ${MAX_TRUSTED_CONTACTS} trusted emergency contacts.`,
+          'danger'
+        );
         return;
       }
-      user.addContact({
+      const added = user.addContact({
         name: contactName.trim(),
         phone: contactPhone.trim(),
         email: contactEmail.trim(),
@@ -166,25 +190,29 @@ export default function ProfileScreen() {
         notify_email: contactNotifyEmail,
         notify_whatsapp: true,
       });
-      Alert.alert('Contact Added', `${contactName} added and saved to local storage.`);
+      if (!added) {
+        showAppAlert(
+          'Limit Reached',
+          `You can register up to ${MAX_TRUSTED_CONTACTS} trusted emergency contacts.`,
+          'danger'
+        );
+        return;
+      }
+      showAppAlert('Contact Added', `${contactName} added to your trusted contacts.`, 'success');
     }
 
     setContactModalOpen(false);
   };
 
   const handleDeleteContact = (id: string, name: string) => {
-    Alert.alert(
-      'Remove Contact',
-      `Are you sure you want to remove ${name} from your trusted emergency contacts?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () => user.removeContact(id),
-        },
-      ]
-    );
+    showAppConfirm({
+      title: 'Remove Contact',
+      message: `Are you sure you want to remove ${name} from your trusted emergency contacts?`,
+      confirmText: 'Remove',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      onConfirm: () => user.removeContact(id),
+    });
   };
 
   const handleSendTestMessage = async (c: TrustedContact) => {
@@ -199,65 +227,59 @@ export default function ProfileScreen() {
       recipient_name: c.name,
       channel: 'SMS',
       title: `Verification Test to ${c.name}`,
-      content: `SafeRoute Test: ${user.name} tested their emergency alert channel with you. In case of an anomaly in Delhi, you will receive live GPS tracking links here.`,
+      content: `SafeRoute Test: ${user.name || 'SafeRoute User'} tested their emergency alert channel with you. In case of an anomaly in Delhi, you will receive live GPS tracking links here.`,
       status: 'SENT',
       created_at: new Date().toISOString(),
     });
 
-    Alert.alert(
+    showAppAlert(
       'Test Alert Dispatched',
-      `Verification test dispatched to ${c.name} via ${channelStr}. Recorded in your Sent Alerts log.`
+      `Verification test dispatched to ${c.name} via ${channelStr}. Recorded in your Sent Alerts log.`,
+      'success'
     );
   };
 
   const handleSimulateAnomaly = () => {
     trip.triggerCheckIn('Test Anomaly: Unscheduled 2-minute stationary stop detected');
-    Alert.alert(
+    showAppAlert(
       'Anomaly Alert Triggered',
-      `Safety check-in started with vibration! Enter Safety Code ${user.normalPin} within ${user.checkInTimeout}s to disarm.`
+      `Safety check-in started with vibration! Enter Safety Code ${user.normalPin} within ${user.checkInTimeout}s to disarm.`,
+      'info'
     );
   };
 
   const handleSignOut = () => {
-    Alert.alert(
-      'Sign Out',
-      'Sign out of SafeRoute? You can sign back in with Google or your phone number anytime.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Sign Out',
-          style: 'destructive',
-          onPress: () => {
-            user.logout();
-            router.replace('/auth' as any);
-          },
-        },
-      ]
-    );
+    showAppConfirm({
+      title: 'Sign Out',
+      message: 'Sign out of SafeRoute? You can authorize your account again anytime.',
+      confirmText: 'Sign Out',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      onConfirm: () => {
+        user.logout();
+        router.replace('/auth' as any);
+      },
+    });
   };
 
   const handleResetDefaults = () => {
-    Alert.alert(
-      'Reset Settings',
-      'Reset name, contacts, PINs, and timer back to Delhi default demo data?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reset',
-          style: 'destructive',
-          onPress: () => {
-            user.resetToDefaults();
-            setProfileName('Ananya Sharma');
-            setProfilePhone('+919810012345');
-            setProfileEmail('ananya.sharma@example.com');
-            setNormalPin('1234');
-            setDuressPin('9999');
-            setCustomTimerInput('60');
-            Alert.alert('Reset Complete', 'Default settings restored and saved.');
-          },
-        },
-      ]
-    );
+    showAppConfirm({
+      title: 'Reset Settings',
+      message: 'Clear your saved profile, trusted contacts, and reset PINs/timer to defaults?',
+      confirmText: 'Reset',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      onConfirm: () => {
+        user.resetToDefaults();
+        setProfileName('');
+        setProfilePhone('');
+        setProfileEmail('');
+        setNormalPin('1234');
+        setDuressPin('9999');
+        setCustomTimerInput('60');
+        showAppAlert('Reset Complete', 'Saved profile and contacts have been cleared.', 'success');
+      },
+    });
   };
 
   return (
@@ -277,16 +299,16 @@ export default function ProfileScreen() {
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <Text style={[styles.title, { color: colors.ink }]} numberOfLines={1}>
-                {user.name}
+                {user.name || 'Set Up Profile'}
               </Text>
               {user.authProvider === 'google' && (
                 <View style={[styles.googleBadgePill, { backgroundColor: colors.signalSubtle }]}>
-                  <Text style={[styles.googleBadgeText, { color: colors.signal }]}>Google</Text>
+                  <Text style={[styles.googleBadgeText, { color: colors.signal }]}>Email Linked</Text>
                 </View>
               )}
             </View>
             <Text style={[styles.sub, { color: colors.muted }]} numberOfLines={1}>
-              {user.phone} • {user.email || 'Delhi NCR'}
+              {user.phone || user.email || 'Authorize your account to sync'}
             </Text>
           </View>
         </View>
@@ -362,20 +384,22 @@ export default function ProfileScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={[styles.authStatusTitle, { color: colors.ink }]}>
                   {user.authProvider === 'google'
-                    ? 'Google Account Connected'
+                    ? 'Email Account Authorized'
                     : user.authProvider === 'phone'
                     ? 'Phone Verified'
-                    : 'Demo Resident Profile'}
+                    : 'Not Authorized'}
                 </Text>
                 <Text style={[styles.authStatusSub, { color: colors.muted }]}>
-                  {user.email ? user.email : user.phone}
+                  {user.email || user.phone || 'Tap Authorize to add your own account'}
                 </Text>
               </View>
               <TouchableOpacity
                 onPress={() => router.push('/auth' as any)}
                 style={[getGlassStyle(isDarkMode, 'pill'), styles.switchAuthBtn]}
               >
-                <Text style={[styles.switchAuthText, { color: colors.signal }]}>Switch</Text>
+                <Text style={[styles.switchAuthText, { color: colors.signal }]}>
+                  {user.isAuthenticated ? 'Switch' : 'Authorize'}
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -542,10 +566,10 @@ export default function ProfileScreen() {
               <View style={styles.cardHeaderLeft}>
                 <Phone size={18} color={colors.signal} />
                 <Text style={[styles.cardTitle, { color: colors.ink }]}>
-                  Trusted Contacts ({user.contacts.length}/6)
+                  Trusted Contacts ({user.contacts.length}/{MAX_TRUSTED_CONTACTS})
                 </Text>
               </View>
-              {user.contacts.length < 6 && (
+              {user.contacts.length < MAX_TRUSTED_CONTACTS && (
                 <TouchableOpacity
                   onPress={handleOpenAddContact}
                   style={[styles.addBtnSmall, { backgroundColor: colors.signal }]}
@@ -557,8 +581,19 @@ export default function ProfileScreen() {
             </View>
 
             <Text style={[styles.cardExplainer, { color: colors.muted, marginBottom: 12 }]}>
-              Contacts alerted via Email & SMS if an anomaly check-in goes unanswered.
+              Add up to {MAX_TRUSTED_CONTACTS} emergency contacts alerted via Email & SMS if an anomaly check-in goes unanswered.
+              {user.contacts.length >= MAX_TRUSTED_CONTACTS
+                ? ' Maximum limit reached — delete a contact to add another.'
+                : ''}
             </Text>
+
+            {user.contacts.length === 0 && (
+              <View style={[getGlassStyle(isDarkMode, 'subtle'), styles.contactCardItem]}>
+                <Text style={[styles.contactMeta, { color: colors.muted, textAlign: 'center' }]}>
+                  No trusted contacts added yet. Tap &quot;Add&quot; to register up to {MAX_TRUSTED_CONTACTS} emergency contacts.
+                </Text>
+              </View>
+            )}
 
             {user.contacts.map((c) => (
               <View key={c.id} style={[getGlassStyle(isDarkMode, 'subtle'), styles.contactCardItem]}>
@@ -858,7 +893,7 @@ export default function ProfileScreen() {
               Storage & Diagnostics
             </Text>
             <Text style={[styles.privacyNotice, { color: colors.muted }]}>
-              All customizations are stored locally on your device. Reset to standard Delhi demo defaults anytime.
+              All customizations are stored on this device. You can clear your saved profile and trusted contacts anytime.
             </Text>
 
             <TouchableOpacity
@@ -867,7 +902,7 @@ export default function ProfileScreen() {
             >
               <RotateCcw size={15} color={colors.muted} />
               <Text style={[styles.resetDefaultsText, { color: colors.muted }]}>
-                Reset to Demo Defaults
+                Clear Saved Profile & Contacts
               </Text>
             </TouchableOpacity>
           </View>

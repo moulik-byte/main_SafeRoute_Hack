@@ -47,8 +47,10 @@ class Contact(Base):
     user_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     phone = Column(String(20), nullable=False)
+    email = Column(String(150), nullable=True)
     relationship = Column(String(50), default="Friend") # Friend, Parent, Spouse, Sibling, Other
     notify_sms = Column(Boolean, default=True)
+    notify_email = Column(Boolean, default=True)
     notify_whatsapp = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 

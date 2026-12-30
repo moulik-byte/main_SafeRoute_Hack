@@ -30,8 +30,8 @@ export default function OnboardingScreen() {
   const colors = isDarkMode ? darkColors : lightColors;
 
   const [step, setStep] = useState(1);
-  const [phone, setPhone] = useState('+91 98100 12345');
-  const [otp, setOtp] = useState('123456');
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
 
   const [locGranted, setLocGranted] = useState(false);
   const [notifGranted, setNotifGranted] = useState(false);
@@ -127,6 +127,8 @@ export default function OnboardingScreen() {
                 <TextInput
                   value={phone}
                   onChangeText={setPhone}
+                  placeholder="+91 XXXXX XXXXX"
+                  placeholderTextColor={colors.muted}
                   keyboardType="phone-pad"
                   style={[
                     getGlassStyle(isDarkMode, 'subtle'),
@@ -139,6 +141,8 @@ export default function OnboardingScreen() {
                 <TextInput
                   value={otp}
                   onChangeText={setOtp}
+                  placeholder="Enter OTP"
+                  placeholderTextColor={colors.muted}
                   keyboardType="numeric"
                   maxLength={6}
                   style={[
@@ -147,8 +151,8 @@ export default function OnboardingScreen() {
                     { color: colors.ink, letterSpacing: 5, textAlign: 'center', fontWeight: '800' },
                   ]}
                 />
-                <Text style={[styles.demoNote, { color: colors.safe }]}>
-                  Demo mode: OTP accepted automatically.
+                <Text style={[styles.demoNote, { color: colors.muted }]}>
+                  Enter your mobile number and verification code to continue.
                 </Text>
               </View>
 

@@ -6,6 +6,7 @@ import { View, Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useUserStore } from '@/store';
 import { darkColors, lightColors } from '@/theme/tokens';
+import { AppDialog } from '@/components/ui/AppDialog';
 import '@/global.css';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -52,6 +53,7 @@ export default function RootLayout() {
           <Stack.Screen name="sent-messages" options={{ headerShown: false }} />
           <Stack.Screen name="guided-demo" options={{ headerShown: false }} />
         </Stack>
+        <AppDialog />
       </View>
     </ThemeProvider>
   );

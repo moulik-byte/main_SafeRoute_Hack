@@ -9,8 +9,8 @@ import {
   Modal,
   TextInput,
   Switch,
-  Alert,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import {
   ShieldCheck,
@@ -21,12 +21,15 @@ import {
   Users,
   X,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react-native';
 import { lightColors, darkColors, getGlassStyle, themeTokens } from '@/theme/tokens';
 import { useUserStore } from '@/store';
 import { api, IncidentReport } from '@/services/api';
+import { appStorage } from '@/services/storage';
 import { strings } from '@/i18n/strings';
 import { LiquidBackdrop } from '@/components/ui/LiquidGlass';
+import { showAppAlert } from '@/components/ui/AppDialog';
 
 export default function SafetyScreen() {
   const isDarkMode = useUserStore((s) => s.isDarkMode);
@@ -38,12 +41,14 @@ export default function SafetyScreen() {
   const toggleVolunteer = useUserStore((s) => s.toggleVolunteer);
 
   const [reports, setReports] = useState<IncidentReport[]>([]);
+  const [isLoadingReports, setIsLoadingReports] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [filterCategory, setFilterCategory] = useState<string | null>(null);
 
   const [category, setCategory] = useState('poor_lighting');
   const [severity, setSeverity] = useState(2);
-  const [locationLabel, setLocationLabel] = useState('Connaught Place Outer Circle, Delhi');
+  const [locationLabel, setLocationLabel] = useState('');
   const [description, setDescription] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
 
@@ -52,102 +57,121 @@ export default function SafetyScreen() {
   }, []);
 
   const loadReports = async () => {
-    const list = await api.fetchReports();
-    if (list && list.length > 0) {
-      setReports(list);
-    } else {
-      setReports([
-        {
-          id: 'demo-rep-1',
-          category: 'poor_lighting',
-          severity: 2,
-          lat: 28.636,
-          lng: 77.214,
-          address_label: 'Paharganj back alley near NDLS North',
-          description: 'Street lights non-functional for past 3 nights.',
-          confirmations_count: 5,
-          flags_count: 0,
-          created_at: new Date().toISOString(),
-        },
-        {
-          id: 'demo-rep-2',
-          category: 'harassment',
-          severity: 3,
-          lat: 28.6385,
-          lng: 77.218,
-          address_label: 'Underpass near New Delhi Rly Station',
-          description: 'Unsafe catcalling and absence of security guards.',
-          confirmations_count: 8,
-          flags_count: 0,
-          created_at: new Date().toISOString(),
-        },
-        {
-          id: 'demo-rep-3',
-          category: 'isolated_area',
-          severity: 2,
-          lat: 28.552,
-          lng: 77.198,
-          address_label: 'Hauz Khas Village back entrance walkway',
-          description: 'Dark walkway with very low late night footfall.',
-          confirmations_count: 3,
-          flags_count: 0,
-          created_at: new Date().toISOString(),
-        },
-      ]);
+    setIsLoadingReports(true);
+    try {
+      const list = await api.fetchReports();
+      setReports(Array.isArray(list) ? list : []);
+    } finally {
+      setIsLoadingReports(false);
     }
   };
 
-  const handleConfirmReport = (id: string) => {
-    setReports((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, confirmations_count: r.confirmations_count + 1 } : r))
-    );
+  const handleConfirmReport = async (id: string) => {
+    const userId = useUserStore.getState().id || 'anonymous';
+    setReports((prev) => {
+      const next = prev.map((r) =>
+        r.id === id ? { ...r, confirmations_count: r.confirmations_count + 1 } : r
+      );
+      appStorage.saveCachedReports(next);
+      return next;
+    });
+    const res = await api.confirmReport(id, userId);
+    if (res && typeof res.confirmations_count === 'number') {
+      setReports((prev) =>
+        prev.map((r) =>
+          r.id === id ? { ...r, confirmations_count: res.confirmations_count! } : r
+        )
+      );
+    }
   };
 
-  const handleFlagReport = (id: string) => {
-    Alert.alert('Report Flagged', 'Thank you. If 3 users flag this report, it will be automatically hidden.');
-    setReports((prev) =>
-      prev
-        .map((r) => (r.id === id ? { ...r, flags_count: r.flags_count + 1 } : r))
-        .filter((r) => r.flags_count < 3)
+  const handleFlagReport = async (id: string) => {
+    const res = await api.flagReport(id);
+    setReports((prev) => {
+      const next = prev
+        .map((r) =>
+          r.id === id
+            ? { ...r, flags_count: res?.flags_count ?? r.flags_count + 1 }
+            : r
+        )
+        .filter((r) => r.flags_count < 3 && !(r.id === id && res?.is_hidden));
+      appStorage.saveCachedReports(next);
+      return next;
+    });
+    showAppAlert(
+      'Report Flagged',
+      res?.is_hidden
+        ? 'This report reached 3 flags and has been hidden pending review.'
+        : 'Thank you. If 3 users flag this report, it will be automatically hidden.',
+      'info'
     );
   };
 
   const handleSubmitNewReport = async () => {
+    if (!locationLabel.trim()) {
+      showAppAlert('Required', 'Please enter the location or route where you saw this hazard.', 'danger');
+      return;
+    }
     if (!description.trim()) {
-      Alert.alert('Required', 'Please add a brief description of the safety hazard.');
+      showAppAlert('Required', 'Please add a brief description of the safety hazard.', 'danger');
       return;
     }
 
-    const payload = {
-      category,
-      severity,
-      lat: 28.6328,
-      lng: 77.2197,
-      address_label: locationLabel,
-      description,
-      is_anonymous: isAnonymous,
-      user_id: useUserStore.getState().id,
-    };
+    setIsSubmitting(true);
+    try {
+      let lat = 28.6139;
+      let lng = 77.2090;
+      try {
+        const matches = await api.geocodeSearch(locationLabel.trim());
+        if (matches && matches.length > 0) {
+          lat = matches[0].lat;
+          lng = matches[0].lng;
+        }
+      } catch {}
 
-    await api.submitReport(payload);
+      const userId = useUserStore.getState().id;
+      const payload = {
+        category,
+        severity,
+        lat,
+        lng,
+        address_label: locationLabel.trim(),
+        description: description.trim(),
+        is_anonymous: isAnonymous,
+        user_id: userId && !userId.startsWith('user-') ? userId : undefined,
+      };
 
-    const newRep: IncidentReport = {
-      id: `rep-${Date.now()}`,
-      category,
-      severity,
-      lat: 28.6328,
-      lng: 77.2197,
-      address_label: locationLabel,
-      description,
-      confirmations_count: 1,
-      flags_count: 0,
-      created_at: new Date().toISOString(),
-    };
+      const saved = await api.submitReport(payload);
+      const newRep: IncidentReport = saved || {
+        id: `rep-${Date.now()}`,
+        category,
+        severity,
+        lat,
+        lng,
+        address_label: locationLabel.trim(),
+        description: description.trim(),
+        confirmations_count: 1,
+        flags_count: 0,
+        created_at: new Date().toISOString(),
+      };
 
-    setReports([newRep, ...reports]);
-    setReportModalOpen(false);
-    setDescription('');
-    Alert.alert('Report Submitted', 'Your report has been logged and will adjust nearby route safety scores.');
+      const updatedList = [newRep, ...reports];
+      setReports(updatedList);
+      await appStorage.saveCachedReports(updatedList);
+
+      setReportModalOpen(false);
+      setLocationLabel('');
+      setDescription('');
+      showAppAlert(
+        saved ? 'Report Shared' : 'Report Saved Locally',
+        saved
+          ? 'Your report is now stored in the shared community database and will warn other travelers on this route.'
+          : 'Backend is offline, so your report was cached locally for route warnings on this device.',
+        saved ? 'success' : 'info'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const categories = [
@@ -173,15 +197,29 @@ export default function SafetyScreen() {
           <Text style={[styles.sub, { color: colors.muted }]}>Safe havens & community reports</Text>
         </View>
 
-        <TouchableOpacity
-          onPress={() => setReportModalOpen(true)}
-          style={[styles.addReportBtn, { backgroundColor: colors.danger }]}
-          accessibilityRole="button"
-          accessibilityLabel="Report an unsafe spot"
-        >
-          <PlusCircle size={15} color="#ffffff" />
-          <Text style={styles.addReportText}>Report Spot</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            onPress={loadReports}
+            style={[getGlassStyle(isDarkMode, 'pill'), { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' }]}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh community reports"
+          >
+            {isLoadingReports ? (
+              <ActivityIndicator size="small" color={colors.signal} />
+            ) : (
+              <RefreshCw size={15} color={colors.signal} />
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => setReportModalOpen(true)}
+            style={[styles.addReportBtn, { backgroundColor: colors.danger }]}
+            accessibilityRole="button"
+            accessibilityLabel="Report an unsafe spot"
+          >
+            <PlusCircle size={15} color="#ffffff" />
+            <Text style={styles.addReportText}>Report Spot</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
@@ -283,6 +321,17 @@ export default function SafetyScreen() {
           </ScrollView>
 
           {/* Reports List */}
+          {filteredReports.length === 0 && (
+            <View style={[getGlassStyle(isDarkMode, 'card'), { padding: 24, borderRadius: themeTokens.radii.card, alignItems: 'center' }]}>
+              <AlertTriangle size={28} color={colors.muted} />
+              <Text style={{ color: colors.ink, fontSize: 15, fontWeight: '700', marginTop: 8 }}>
+                No community reports yet
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center', marginTop: 4 }}>
+                Reports submitted here are saved to the shared database so every traveler is warned on affected routes.
+              </Text>
+            </View>
+          )}
           {filteredReports.map((report) => (
             <View key={report.id} style={[getGlassStyle(isDarkMode, 'card'), styles.reportCard]}>
               <View style={styles.reportHeader}>
@@ -406,10 +455,12 @@ export default function SafetyScreen() {
                 })}
               </View>
 
-              <Text style={[styles.inputLabel, { color: colors.ink, marginTop: 14 }]}>Location</Text>
+              <Text style={[styles.inputLabel, { color: colors.ink, marginTop: 14 }]}>Location / Route</Text>
               <TextInput
                 value={locationLabel}
                 onChangeText={setLocationLabel}
+                placeholder="e.g. Hauz Khas Village back lane"
+                placeholderTextColor={colors.muted}
                 style={[getGlassStyle(isDarkMode, 'subtle'), styles.textInput, { color: colors.ink }]}
               />
 
@@ -435,9 +486,12 @@ export default function SafetyScreen() {
 
               <TouchableOpacity
                 onPress={handleSubmitNewReport}
-                style={[styles.submitReportBtn, { backgroundColor: colors.danger }]}
+                style={[styles.submitReportBtn, { backgroundColor: colors.danger, opacity: isSubmitting ? 0.7 : 1 }]}
+                disabled={isSubmitting}
               >
-                <Text style={styles.submitReportBtnText}>{t.submit_report}</Text>
+                <Text style={styles.submitReportBtnText}>
+                  {isSubmitting ? 'Submitting...' : t.submit_report}
+                </Text>
               </TouchableOpacity>
             </ScrollView>
           </View>

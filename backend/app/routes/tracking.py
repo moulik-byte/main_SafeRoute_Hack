@@ -5,7 +5,7 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, delete
 from backend.app.db import get_db
 from backend.app.config import settings
 from backend.app.models.trip import Trip, LocationBreadcrumb
@@ -190,6 +190,44 @@ async def end_trip(trip_id: str, db: AsyncSession = Depends(get_db)):
     })
 
     return {"success": True, "message": "Trip marked as completed and contacts notified"}
+
+@router.get("/api/trips")
+async def list_trips(user_id: Optional[str] = None, db: AsyncSession = Depends(get_db)):
+    """List recorded trips (optionally filtered by user_id)."""
+    stmt = select(Trip).order_by(Trip.created_at.desc())
+    if user_id:
+        stmt = stmt.where(Trip.user_id == user_id)
+    res = await db.execute(stmt)
+    trips = res.scalars().all()
+    return [
+        {
+            "id": t.id,
+            "user_id": t.user_id,
+            "status": t.status,
+            "origin_name": t.origin_name,
+            "destination_name": t.destination_name,
+            "travel_mode": t.travel_mode,
+            "route_type": t.route_type,
+            "planned_duration_s": t.planned_duration_s,
+            "planned_distance_m": t.planned_distance_m,
+            "safety_score": t.safety_score,
+            "start_time": t.start_time,
+            "end_time": t.end_time,
+            "created_at": t.created_at,
+        }
+        for t in trips
+    ]
+
+@router.delete("/api/trips/{trip_id}")
+async def delete_trip(trip_id: str, db: AsyncSession = Depends(get_db)):
+    """Permanently delete an individual trip record and its breadcrumbs."""
+    res = await db.execute(select(Trip).where(Trip.id == trip_id))
+    trip = res.scalar_one_or_none()
+    if not trip:
+        raise HTTPException(status_code=404, detail="Trip not found")
+    await db.execute(delete(Trip).where(Trip.id == trip_id))
+    await db.commit()
+    return {"success": True, "message": "Trip deleted"}
 
 @router.get("/api/track/{token}/state", response_model=PublicTrackingState)
 async def get_public_tracking_state(token: str, db: AsyncSession = Depends(get_db)):

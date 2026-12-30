@@ -7,10 +7,12 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     phone VARCHAR(20) UNIQUE NOT NULL,
-    name VARCHAR(100) DEFAULT 'Delhi Commuter',
+    name VARCHAR(100) DEFAULT 'User',
+    email VARCHAR(150),
+    avatar_url VARCHAR(300),
     normal_pin VARCHAR(10) DEFAULT '1234',
     duress_pin VARCHAR(10) DEFAULT '9999',
-    check_in_timeout INT DEFAULT 30,
+    check_in_timeout INT DEFAULT 60,
     shake_sensitivity VARCHAR(20) DEFAULT 'medium',
     voice_keyword VARCHAR(50) DEFAULT 'Help SafeRoute',
     auto_share_trips BOOLEAN DEFAULT TRUE,
@@ -24,14 +26,16 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
 );
 
--- 2. Trusted Contacts Table
+-- 2. Trusted Contacts Table (maximum 5 per user enforced by API/app)
 CREATE TABLE IF NOT EXISTS contacts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name VARCHAR(100) NOT NULL,
     phone VARCHAR(20) NOT NULL,
+    email VARCHAR(150),
     relationship VARCHAR(50) DEFAULT 'Friend',
     notify_sms BOOLEAN DEFAULT TRUE,
+    notify_email BOOLEAN DEFAULT TRUE,
     notify_whatsapp BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
 );

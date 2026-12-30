@@ -26,7 +26,9 @@ import {
   Minimize2,
   StopCircle,
   ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
 import { SafeMapView } from '@/components/Map/SafeMapView';
 import { RouteCard } from '@/components/ui/RouteCard';
 import { BreakdownSheet } from '@/components/ui/BreakdownSheet';
@@ -38,11 +40,12 @@ import { useShakeDetection } from '@/hooks/useShakeDetection';
 import { useLocationTracking } from '@/hooks/useLocationTracking';
 import { lightColors, darkColors, getGlassStyle, themeTokens } from '@/theme/tokens';
 import { useTripStore, useUserStore } from '@/store';
-import { api, RouteAlternative } from '@/services/api';
+import { api, RouteAlternative, RouteCommunityWarning } from '@/services/api';
 import { searchLocalPlaces, DELHI_NCR_PLACES, PlaceSuggestion } from '@/data/delhiPlaces';
 import { strings } from '@/i18n/strings';
 
 export default function MapScreen() {
+  const router = useRouter();
   const { width } = useWindowDimensions();
   const isWide = width >= 900;
 
@@ -86,8 +89,11 @@ export default function MapScreen() {
   const [breakdownRoute, setBreakdownRoute] = useState<RouteAlternative | null>(null);
   const [hudCollapsed, setHudCollapsed] = useState(false);
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
+  const [communityWarnings, setCommunityWarnings] = useState<RouteCommunityWarning[]>([]);
+  const [warningsExpanded, setWarningsExpanded] = useState(false);
   const debounceRef = useRef<any>(null);
   const searchSeqRef = useRef(0);
+  const routeCheckSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -110,15 +116,38 @@ export default function MapScreen() {
   }, [travelMode, isNightPreview]);
 
   const fetchRoutes = async (
-    orig: { lat: number; lng: number },
-    dest: { lat: number; lng: number },
+    orig: { lat: number; lng: number; name?: string },
+    dest: { lat: number; lng: number; name?: string },
     mode: string,
     night: boolean
   ) => {
+    const reqId = ++routeCheckSeqRef.current;
     setIsSearching(true);
-    const plan = await api.planRoutes(orig, dest, mode, night);
-    setRoutes(plan);
-    setIsSearching(false);
+    try {
+      // Automatically check community reports in parallel with route planning
+      const [plan, warnings] = await Promise.all([
+        api.planRoutes(orig, dest, mode, night),
+        api.checkRouteCommunityReports({
+          originLat: orig.lat,
+          originLng: orig.lng,
+          destLat: dest.lat,
+          destLng: dest.lng,
+          originName: orig.name || origin.name,
+          destName: dest.name || destination.name,
+        }),
+      ]);
+      if (reqId === routeCheckSeqRef.current) {
+        setRoutes(plan);
+        setCommunityWarnings(warnings);
+        if (warnings.length === 0) {
+          setWarningsExpanded(false);
+        }
+      }
+    } finally {
+      if (reqId === routeCheckSeqRef.current) {
+        setIsSearching(false);
+      }
+    }
   };
 
   const handleFocusField = (field: 'origin' | 'destination') => {
@@ -184,13 +213,15 @@ export default function MapScreen() {
     const targetField = fieldOverride || activeField;
 
     if (targetField === 'origin') {
-      setOrigin({ name: place.name, lat: place.lat, lng: place.lng });
+      const nextOrig = { name: place.name, lat: place.lat, lng: place.lng };
+      setOrigin(nextOrig);
       setOriginInput(place.name);
-      fetchRoutes({ lat: place.lat, lng: place.lng }, destination, travelMode, isNightPreview);
+      fetchRoutes(nextOrig, destination, travelMode, isNightPreview);
     } else {
-      setDestination({ name: place.name, lat: place.lat, lng: place.lng });
+      const nextDest = { name: place.name, lat: place.lat, lng: place.lng };
+      setDestination(nextDest);
       setDestInput(place.name);
-      fetchRoutes(origin, { lat: place.lat, lng: place.lng }, travelMode, isNightPreview);
+      fetchRoutes(origin, nextDest, travelMode, isNightPreview);
     }
 
     setActiveField(null);
@@ -205,7 +236,7 @@ export default function MapScreen() {
     const loc = await setOriginToGps();
     if (loc) {
       setOriginInput(loc.name);
-      fetchRoutes({ lat: loc.lat, lng: loc.lng }, destination, travelMode, isNightPreview);
+      fetchRoutes({ name: loc.name, lat: loc.lat, lng: loc.lng }, destination, travelMode, isNightPreview);
     }
   };
 
@@ -227,13 +258,15 @@ export default function MapScreen() {
   const handleSelectPreset = (name: string, lat: number, lng: number) => {
     Keyboard.dismiss();
     if (activeField === 'origin') {
-      setOrigin({ name, lat, lng });
+      const nextOrig = { name, lat, lng };
+      setOrigin(nextOrig);
       setOriginInput(name);
-      fetchRoutes({ lat, lng }, destination, travelMode, isNightPreview);
+      fetchRoutes(nextOrig, destination, travelMode, isNightPreview);
     } else {
-      setDestination({ name, lat, lng });
+      const nextDest = { name, lat, lng };
+      setDestination(nextDest);
       setDestInput(name);
-      fetchRoutes(origin, { lat, lng }, travelMode, isNightPreview);
+      fetchRoutes(origin, nextDest, travelMode, isNightPreview);
     }
     setActiveField(null);
     setSearchResults([]);
@@ -568,6 +601,58 @@ export default function MapScreen() {
             </TouchableOpacity>
           ))}
         </ScrollView>
+
+        {communityWarnings.length > 0 && (
+          <View style={[getGlassStyle(isDarkMode, 'danger'), styles.communityWarnBanner]}>
+            <TouchableOpacity
+              onPress={() => setWarningsExpanded(!warningsExpanded)}
+              style={styles.communityWarnHeader}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle community safety warnings for this route"
+            >
+              <AlertTriangle size={16} color={colors.danger} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.communityWarnTitle, { color: colors.danger }]}>
+                  Community Warning ({communityWarnings.length}{' '}
+                  {communityWarnings.length === 1 ? 'report' : 'reports'} on this route)
+                </Text>
+                <Text style={[styles.communityWarnSub, { color: colors.ink }]} numberOfLines={warningsExpanded ? 0 : 2}>
+                  {communityWarnings[0].address_label || 'Reported area'}:{' '}
+                  {communityWarnings[0].description} ({communityWarnings[0].match_reason})
+                </Text>
+              </View>
+              <Text style={[styles.communityWarnToggle, { color: colors.danger }]}>
+                {warningsExpanded ? 'Hide' : 'Details'}
+              </Text>
+            </TouchableOpacity>
+
+            {warningsExpanded && (
+              <View style={[styles.communityWarnList, { borderTopColor: colors.lineSubtle }]}>
+                {communityWarnings.map((w) => (
+                  <View key={w.id} style={styles.communityWarnItem}>
+                    <Text style={[styles.communityWarnItemTitle, { color: colors.danger }]}>
+                      {w.category.replace('_', ' ').toUpperCase()} • Severity {w.severity}/3 • {w.confirmations_count} confirmed
+                    </Text>
+                    <Text style={[styles.communityWarnItemText, { color: colors.ink }]}>
+                      {w.address_label || 'Reported location'} — {w.description}
+                    </Text>
+                    <Text style={[styles.communityWarnItemReason, { color: colors.muted }]}>
+                      {w.match_reason}
+                    </Text>
+                  </View>
+                ))}
+                <TouchableOpacity
+                  onPress={() => router.push('/(tabs)/safety' as any)}
+                  style={[getGlassStyle(isDarkMode, 'pill'), styles.communityViewBtn]}
+                >
+                  <Text style={[styles.communityViewBtnText, { color: colors.signal }]}>
+                    Open Community Reports →
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
       </>
     );
 
@@ -1224,5 +1309,63 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
+  },
+  communityWarnBanner: {
+    marginTop: 9,
+    borderRadius: 16,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  communityWarnHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  communityWarnTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  communityWarnSub: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    marginTop: 2,
+  },
+  communityWarnToggle: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  communityWarnList: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    gap: 8,
+  },
+  communityWarnItem: {
+    gap: 2,
+  },
+  communityWarnItemTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  communityWarnItemText: {
+    fontSize: 11.5,
+    lineHeight: 15,
+  },
+  communityWarnItemReason: {
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  communityViewBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginTop: 2,
+  },
+  communityViewBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

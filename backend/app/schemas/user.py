@@ -5,12 +5,23 @@ from datetime import datetime
 class ContactBase(BaseModel):
     name: str
     phone: str
+    email: Optional[str] = None
     relationship: str = "Friend"
     notify_sms: bool = True
+    notify_email: bool = True
     notify_whatsapp: bool = True
 
 class ContactCreate(ContactBase):
     pass
+
+class ContactUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    relationship: Optional[str] = None
+    notify_sms: Optional[bool] = None
+    notify_email: Optional[bool] = None
+    notify_whatsapp: Optional[bool] = None
 
 class ContactResponse(ContactBase):
     id: str

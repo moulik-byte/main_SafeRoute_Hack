@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, SafeAreaView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, SafeAreaView, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Navigation, Clock, MessageSquare, Trash2, CheckCircle2, RotateCcw } from 'lucide-react-native';
+import { Navigation, Clock, MessageSquare, Trash2, CheckCircle2 } from 'lucide-react-native';
 import { ScoreRing } from '@/components/ui/ScoreRing';
 import { TripHUD } from '@/components/ui/TripHUD';
 import { LiquidBackdrop } from '@/components/ui/LiquidGlass';
+import { showAppConfirm } from '@/components/ui/AppDialog';
 import { lightColors, darkColors, getGlassStyle, themeTokens } from '@/theme/tokens';
 import { useTripStore, useUserStore } from '@/store';
 import { appStorage, StoredPastTrip } from '@/services/storage';
+import { api } from '@/services/api';
 
 export default function TripsScreen() {
   const router = useRouter();
@@ -23,76 +25,45 @@ export default function TripsScreen() {
   }, [status]);
 
   const loadTrips = async () => {
-    let loaded = await appStorage.loadPastTrips();
-    if (!loaded || loaded.length === 0) {
-      const defaultTrips: StoredPastTrip[] = [
-        {
-          id: 'past-1',
-          date: 'Today, 6:30 PM',
-          origin: 'Connaught Place, Central Delhi',
-          destination: 'Hauz Khas Village, South Delhi',
-          safetyScore: 89.5,
-          durationMin: 32,
-          distanceKm: 8.2,
-          status: 'ARRIVED_SAFELY',
-          summary: 'Well-lit corridor via Janpath and AIIMS emergency zone. No alerts triggered.',
-          created_at: new Date().toISOString(),
-        },
-        {
-          id: 'past-2',
-          date: 'Yesterday, 8:15 PM',
-          origin: 'New Delhi Railway Station (NDLS)',
-          destination: 'India Gate, Rajpath',
-          safetyScore: 92.0,
-          durationMin: 18,
-          distanceKm: 3.1,
-          status: 'ARRIVED_SAFELY',
-          summary: 'Monitored central corridor with high police presence. Live tracking shared with 3 contacts.',
-          created_at: new Date(Date.now() - 86400000).toISOString(),
-        },
-      ];
-      for (const t of defaultTrips) {
-        await appStorage.savePastTrip(t);
-      }
-      loaded = defaultTrips;
-    }
-    setTrips(loaded);
+    const loaded = await appStorage.loadPastTrips();
+    setTrips(Array.isArray(loaded) ? loaded : []);
   };
 
   const handleDeleteTrip = (id: string, destination: string) => {
-    Alert.alert(
-      'Delete Trip Record',
-      `Delete past trip to "${destination}" from your local storage?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await appStorage.deletePastTrip(id);
-            setTrips((prev) => prev.filter((t) => t.id !== id));
-          },
-        },
-      ]
-    );
+    showAppConfirm({
+      title: 'Delete Trip Record',
+      message: `Delete past trip to "${destination}"? This cannot be undone.`,
+      confirmText: 'Delete',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      onConfirm: async () => {
+        await appStorage.deletePastTrip(id);
+        setTrips((prev) => prev.filter((t) => t.id !== id));
+        if (!id.startsWith('trip-')) {
+          api.deleteTrip(id).catch(() => {});
+        }
+      },
+    });
   };
 
   const handleClearAllTrips = () => {
-    Alert.alert(
-      'Clear All Trip Records',
-      'Delete all past trips stored in local storage?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Clear All',
-          style: 'destructive',
-          onPress: async () => {
-            await appStorage.clearPastTrips();
-            setTrips([]);
-          },
-        },
-      ]
-    );
+    showAppConfirm({
+      title: 'Clear All Trip Records',
+      message: 'Delete all past trips stored on this device?',
+      confirmText: 'Clear All',
+      cancelText: 'Cancel',
+      variant: 'danger',
+      onConfirm: async () => {
+        const ids = trips.map((t) => t.id);
+        await appStorage.clearPastTrips();
+        setTrips([]);
+        for (const id of ids) {
+          if (!id.startsWith('trip-')) {
+            api.deleteTrip(id).catch(() => {});
+          }
+        }
+      },
+    });
   };
 
   return (
@@ -146,17 +117,8 @@ export default function TripsScreen() {
                 <Navigation size={34} color={colors.muted} />
                 <Text style={[styles.emptyTitle, { color: colors.ink }]}>No Past Trips Stored</Text>
                 <Text style={[styles.emptySub, { color: colors.muted }]}>
-                  Completed journeys are saved to local storage so your history stays intact.
+                  Completed journeys will be saved here automatically so you can review or delete individual records anytime.
                 </Text>
-                <TouchableOpacity
-                  onPress={loadTrips}
-                  style={[getGlassStyle(isDarkMode, 'signal'), styles.restoreDemoBtn]}
-                >
-                  <RotateCcw size={14} color={colors.signal} />
-                  <Text style={[styles.restoreDemoText, { color: colors.signal }]}>
-                    Restore Demo Trips
-                  </Text>
-                </TouchableOpacity>
               </View>
             ) : (
               trips.map((trip) => (

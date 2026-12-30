@@ -8,6 +8,8 @@ import {
   dispatchSOSAlertsToContacts,
 } from '@/services/alert';
 
+export const MAX_TRUSTED_CONTACTS = 5;
+
 export interface UserState {
   id: string;
   name: string;
@@ -15,7 +17,7 @@ export interface UserState {
   email: string;
   avatarUrl?: string;
   isAuthenticated: boolean;
-  authProvider: 'google' | 'phone' | 'email' | 'demo' | null;
+  authProvider: 'google' | 'phone' | 'email' | null;
   normalPin: string; // Safety Code
   duressPin: string;
   language: Language;
@@ -32,13 +34,12 @@ export interface UserState {
   updateProfile: (profile: { name?: string; phone?: string; email?: string; avatarUrl?: string }) => void;
   loginWithGoogle: (data: { name: string; email: string; avatarUrl?: string }) => Promise<void>;
   loginWithPhone: (phone: string, otp?: string) => Promise<void>;
-  loginWithDemo: () => void;
   logout: () => void;
   setLanguage: (lang: Language) => void;
   toggleDarkMode: () => void;
   updatePins: (normal: string, duress: string) => void;
   setCheckInTimeout: (timeout: number) => void;
-  addContact: (contact: Omit<TrustedContact, 'id'>) => void;
+  addContact: (contact: Omit<TrustedContact, 'id'>) => boolean;
   updateContact: (id: string, contact: Partial<TrustedContact>) => void;
   removeContact: (id: string) => void;
   resetToDefaults: () => void;
@@ -47,50 +48,19 @@ export interface UserState {
 }
 
 const DEFAULT_PROFILE: StoredUserProfile = {
-  id: 'demo-delhi-user-01',
-  name: 'Ananya Sharma',
-  phone: '+919810012345',
-  email: 'ananya.sharma@example.com',
-  avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop&crop=faces',
-  isAuthenticated: true,
-  authProvider: 'demo',
+  id: '',
+  name: '',
+  phone: '',
+  email: '',
+  avatarUrl: undefined,
+  isAuthenticated: false,
+  authProvider: null,
   normalPin: '1234',
   duressPin: '9999',
   language: 'en',
   checkInTimeout: 60, // 1 minute default
   isDarkMode: false,
-  contacts: [
-    {
-      id: 'c1',
-      name: 'Mom (Dr. Sunita)',
-      phone: '+919811122233',
-      email: 'sunita.sharma@example.com',
-      relationship: 'Parent',
-      notify_sms: true,
-      notify_email: true,
-      notify_whatsapp: true,
-    },
-    {
-      id: 'c2',
-      name: 'Rohit (Partner)',
-      phone: '+919877788899',
-      email: 'rohit.verma@example.com',
-      relationship: 'Spouse',
-      notify_sms: true,
-      notify_email: true,
-      notify_whatsapp: true,
-    },
-    {
-      id: 'c3',
-      name: 'Pooja (Colleague)',
-      phone: '+919822233344',
-      email: 'pooja.k@example.com',
-      relationship: 'Friend',
-      notify_sms: true,
-      notify_email: true,
-      notify_whatsapp: false,
-    },
-  ],
+  contacts: [],
 };
 
 // Attempt to load from synchronous storage on initial load
@@ -116,13 +86,13 @@ function persistHelper(state: UserState) {
 }
 
 export const useUserStore = create<UserState>((set, get) => ({
-  id: initialStored.id || DEFAULT_PROFILE.id,
-  name: initialStored.name || DEFAULT_PROFILE.name,
-  phone: initialStored.phone || DEFAULT_PROFILE.phone,
-  email: initialStored.email || DEFAULT_PROFILE.email,
-  avatarUrl: initialStored.avatarUrl || DEFAULT_PROFILE.avatarUrl,
-  isAuthenticated: initialStored.isAuthenticated ?? true,
-  authProvider: initialStored.authProvider || 'demo',
+  id: initialStored.id ?? DEFAULT_PROFILE.id,
+  name: initialStored.name ?? DEFAULT_PROFILE.name,
+  phone: initialStored.phone ?? DEFAULT_PROFILE.phone,
+  email: initialStored.email ?? DEFAULT_PROFILE.email,
+  avatarUrl: initialStored.avatarUrl,
+  isAuthenticated: initialStored.isAuthenticated ?? DEFAULT_PROFILE.isAuthenticated ?? false,
+  authProvider: initialStored.authProvider ?? null,
   normalPin: initialStored.normalPin || DEFAULT_PROFILE.normalPin,
   duressPin: initialStored.duressPin || DEFAULT_PROFILE.duressPin,
   language: (initialStored.language as Language) || DEFAULT_PROFILE.language,
@@ -133,18 +103,26 @@ export const useUserStore = create<UserState>((set, get) => ({
   isVolunteer: false,
   volunteerAvailable: false,
   isDarkMode: initialStored.isDarkMode ?? DEFAULT_PROFILE.isDarkMode,
-  contacts: initialStored.contacts?.length ? initialStored.contacts : DEFAULT_PROFILE.contacts,
+  contacts: Array.isArray(initialStored.contacts)
+    ? initialStored.contacts.slice(0, MAX_TRUSTED_CONTACTS)
+    : [],
 
   loginWithGoogle: async ({ name, email, avatarUrl }) => {
     const res = await api.loginWithGoogle({ email, name, avatar_url: avatarUrl });
     set((state) => {
+      const nextContacts =
+        Array.isArray(res.contacts) && res.contacts.length > 0
+          ? res.contacts.slice(0, MAX_TRUSTED_CONTACTS)
+          : state.contacts;
       const next = {
+        id: res.id || state.id || `user-${Date.now()}`,
         isAuthenticated: true,
         authProvider: 'google' as const,
         name: res.name || name,
         email: res.email || email,
-        avatarUrl: avatarUrl || res.avatar_url || 'https://lh3.googleusercontent.com/a/default-user',
+        avatarUrl: avatarUrl || res.avatar_url,
         phone: res.phone || state.phone,
+        contacts: nextContacts,
       };
       const updated = { ...state, ...next };
       persistHelper(updated);
@@ -152,30 +130,20 @@ export const useUserStore = create<UserState>((set, get) => ({
     });
   },
 
-  loginWithPhone: async (phone: string, otp = '123456') => {
+  loginWithPhone: async (phone: string, otp = '') => {
     const res = await api.loginWithPhone(phone, otp);
     set((state) => {
+      const nextContacts =
+        Array.isArray(res.contacts) && res.contacts.length > 0
+          ? res.contacts.slice(0, MAX_TRUSTED_CONTACTS)
+          : state.contacts;
       const next = {
+        id: res.id || state.id || `user-${Date.now()}`,
         isAuthenticated: true,
         authProvider: 'phone' as const,
-        name: res.name || state.name,
+        name: res.name || state.name || 'SafeRoute User',
         phone: res.phone || phone,
-      };
-      const updated = { ...state, ...next };
-      persistHelper(updated);
-      return next;
-    });
-  },
-
-  loginWithDemo: () => {
-    set((state) => {
-      const next = {
-        isAuthenticated: true,
-        authProvider: 'demo' as const,
-        name: 'Ananya Sharma',
-        phone: '+919810012345',
-        email: 'ananya.sharma@example.com',
-        avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop&crop=faces',
+        contacts: nextContacts,
       };
       const updated = { ...state, ...next };
       persistHelper(updated);
@@ -186,6 +154,11 @@ export const useUserStore = create<UserState>((set, get) => ({
   logout: () => {
     set((state) => {
       const next = {
+        id: '',
+        name: '',
+        phone: '',
+        email: '',
+        avatarUrl: undefined,
         isAuthenticated: false,
         authProvider: null,
       };
@@ -243,19 +216,38 @@ export const useUserStore = create<UserState>((set, get) => ({
   },
 
   addContact: (contact) => {
+    const currentState = get();
+    if (currentState.contacts.length >= MAX_TRUSTED_CONTACTS) {
+      return false;
+    }
+    const tempId = `c-${Date.now()}`;
+    const newContact: TrustedContact = {
+      ...contact,
+      id: tempId,
+      notify_sms: contact.notify_sms ?? true,
+      notify_email: contact.notify_email ?? true,
+      notify_whatsapp: contact.notify_whatsapp ?? false,
+    };
     set((state) => {
-      const newContact: TrustedContact = {
-        ...contact,
-        id: `c-${Date.now()}`,
-        notify_sms: contact.notify_sms ?? true,
-        notify_email: contact.notify_email ?? true,
-        notify_whatsapp: contact.notify_whatsapp ?? false,
-      };
       const contacts = [...state.contacts, newContact];
       const updated = { ...state, contacts };
       persistHelper(updated);
       return { contacts };
     });
+
+    if (currentState.id && !currentState.id.startsWith('user-')) {
+      api.addContact(currentState.id, contact).then((saved) => {
+        if (saved?.id) {
+          set((state) => {
+            const contacts = state.contacts.map((c) => (c.id === tempId ? { ...c, id: saved.id } : c));
+            const updated = { ...state, contacts };
+            persistHelper(updated);
+            return { contacts };
+          });
+        }
+      });
+    }
+    return true;
   },
 
   updateContact: (id, contactUpdates) => {
@@ -267,6 +259,9 @@ export const useUserStore = create<UserState>((set, get) => ({
       persistHelper(updated);
       return { contacts };
     });
+    if (!id.startsWith('c-')) {
+      api.updateContact(id, contactUpdates).catch(() => {});
+    }
   },
 
   removeContact: (id) => {
@@ -276,10 +271,17 @@ export const useUserStore = create<UserState>((set, get) => ({
       persistHelper(updated);
       return { contacts };
     });
+    if (!id.startsWith('c-')) {
+      api.deleteContact(id).catch(() => {});
+    }
   },
 
   resetToDefaults: () => {
-    set(DEFAULT_PROFILE);
+    set({
+      ...DEFAULT_PROFILE,
+      isDarkMode: get().isDarkMode,
+      language: get().language,
+    });
     persistHelper(get());
   },
 
@@ -287,18 +289,21 @@ export const useUserStore = create<UserState>((set, get) => ({
     const stored = await appStorage.loadUserProfile();
     if (stored) {
       set({
-        name: stored.name || DEFAULT_PROFILE.name,
-        phone: stored.phone || DEFAULT_PROFILE.phone,
-        email: stored.email || DEFAULT_PROFILE.email,
-        avatarUrl: stored.avatarUrl || DEFAULT_PROFILE.avatarUrl,
-        isAuthenticated: stored.isAuthenticated ?? DEFAULT_PROFILE.isAuthenticated,
-        authProvider: stored.authProvider ?? DEFAULT_PROFILE.authProvider,
+        id: stored.id ?? DEFAULT_PROFILE.id,
+        name: stored.name ?? DEFAULT_PROFILE.name,
+        phone: stored.phone ?? DEFAULT_PROFILE.phone,
+        email: stored.email ?? DEFAULT_PROFILE.email,
+        avatarUrl: stored.avatarUrl,
+        isAuthenticated: stored.isAuthenticated ?? false,
+        authProvider: stored.authProvider ?? null,
         normalPin: stored.normalPin || DEFAULT_PROFILE.normalPin,
         duressPin: stored.duressPin || DEFAULT_PROFILE.duressPin,
         language: stored.language || DEFAULT_PROFILE.language,
         checkInTimeout: stored.checkInTimeout || 60,
         isDarkMode: stored.isDarkMode ?? DEFAULT_PROFILE.isDarkMode,
-        contacts: stored.contacts?.length ? stored.contacts : DEFAULT_PROFILE.contacts,
+        contacts: Array.isArray(stored.contacts)
+          ? stored.contacts.slice(0, MAX_TRUSTED_CONTACTS)
+          : [],
       });
     }
   },

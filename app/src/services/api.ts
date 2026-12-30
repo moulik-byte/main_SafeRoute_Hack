@@ -85,6 +85,11 @@ export interface IncidentReport {
   created_at: string;
 }
 
+export interface RouteCommunityWarning extends IncidentReport {
+  match_reason: string;
+  distance_m?: number;
+}
+
 export interface TrustedContact {
   id: string;
   name: string;
@@ -116,10 +121,10 @@ export const api = {
       if (res.ok) return await res.json();
     } catch {}
     return {
-      id: `google-${Date.now()}`,
-      name: payload.name || 'Google User',
+      id: `user-${Date.now()}`,
+      name: payload.name || payload.email.split('@')[0],
       email: payload.email,
-      phone: '+919810012345',
+      phone: '',
       avatar_url: payload.avatar_url,
       normal_pin: '1234',
       duress_pin: '9999',
@@ -127,7 +132,7 @@ export const api = {
     };
   },
 
-  async loginWithPhone(phone: string, otp = '123456') {
+  async loginWithPhone(phone: string, otp = '') {
     try {
       const res = await fetch(`${BASE_URL}/api/auth/login`, {
         method: 'POST',
@@ -137,13 +142,48 @@ export const api = {
       if (res.ok) return await res.json();
     } catch {}
     return {
-      id: `phone-${Date.now()}`,
-      name: 'Delhi Commuter',
+      id: `user-${Date.now()}`,
+      name: 'SafeRoute User',
       phone,
       normal_pin: '1234',
       duress_pin: '9999',
       contacts: [],
     };
+  },
+
+  async addContact(userId: string, payload: Omit<TrustedContact, 'id'>): Promise<TrustedContact | null> {
+    try {
+      const res = await fetch(`${BASE_URL}/api/contacts?user_id=${encodeURIComponent(userId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) return await res.json();
+    } catch {}
+    return null;
+  },
+
+  async updateContact(contactId: string, payload: Partial<TrustedContact>): Promise<TrustedContact | null> {
+    try {
+      const res = await fetch(`${BASE_URL}/api/contacts/${encodeURIComponent(contactId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) return await res.json();
+    } catch {}
+    return null;
+  },
+
+  async deleteContact(contactId: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${BASE_URL}/api/contacts/${encodeURIComponent(contactId)}`, {
+        method: 'DELETE',
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   },
 
   async geocodeSearch(query: string) {
@@ -335,6 +375,17 @@ export const api = {
     }
   },
 
+  async deleteTrip(tripId: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${BASE_URL}/api/trips/${encodeURIComponent(tripId)}`, {
+        method: 'DELETE',
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
   async triggerSOS(payload: {
     user_id: string;
     trip_id?: string;
@@ -376,23 +427,119 @@ export const api = {
   },
 
   async fetchReports(): Promise<IncidentReport[]> {
+    if (!isLocalhostBackend()) {
+      try {
+        const res = await fetchWithTimeout(`${BASE_URL}/api/reports`, {}, 3000);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            try {
+              const { appStorage } = require('./storage');
+              await appStorage.saveCachedReports(data);
+            } catch {}
+            return data;
+          }
+        }
+      } catch {}
+    }
     try {
-      const res = await fetch(`${BASE_URL}/api/reports`);
-      if (res.ok) return await res.json();
+      const { appStorage } = require('./storage');
+      return await appStorage.loadCachedReports();
     } catch {}
     return [];
   },
 
-  async submitReport(payload: any) {
-    try {
-      const res = await fetch(`${BASE_URL}/api/reports`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (res.ok) return await res.json();
-    } catch {}
+  async submitReport(payload: any): Promise<IncidentReport | null> {
+    if (!isLocalhostBackend()) {
+      try {
+        const res = await fetchWithTimeout(
+          `${BASE_URL}/api/reports`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          },
+          4000
+        );
+        if (res.ok) {
+          return await res.json();
+        }
+      } catch {}
+    }
     return null;
+  },
+
+  async confirmReport(reportId: string, userId = 'anonymous'): Promise<{ confirmations_count?: number } | null> {
+    if (!isLocalhostBackend()) {
+      try {
+        const res = await fetchWithTimeout(
+          `${BASE_URL}/api/reports/${encodeURIComponent(reportId)}/confirm?user_id=${encodeURIComponent(userId)}`,
+          { method: 'POST' },
+          3000
+        );
+        if (res.ok) return await res.json();
+      } catch {}
+    }
+    return null;
+  },
+
+  async flagReport(reportId: string): Promise<{ flags_count?: number; is_hidden?: boolean } | null> {
+    if (!isLocalhostBackend()) {
+      try {
+        const res = await fetchWithTimeout(
+          `${BASE_URL}/api/reports/${encodeURIComponent(reportId)}/flag`,
+          { method: 'POST' },
+          3000
+        );
+        if (res.ok) return await res.json();
+      } catch {}
+    }
+    return null;
+  },
+
+  async checkRouteCommunityReports(params: {
+    originLat: number;
+    originLng: number;
+    destLat: number;
+    destLng: number;
+    originName?: string;
+    destName?: string;
+    radiusM?: number;
+  }): Promise<RouteCommunityWarning[]> {
+    const qs = new URLSearchParams({
+      origin_lat: String(params.originLat),
+      origin_lng: String(params.originLng),
+      dest_lat: String(params.destLat),
+      dest_lng: String(params.destLng),
+      origin_name: params.originName || '',
+      dest_name: params.destName || '',
+      radius_m: String(params.radiusM ?? 600),
+    });
+
+    if (!isLocalhostBackend()) {
+      try {
+        const res = await fetchWithTimeout(
+          `${BASE_URL}/api/reports/check-route?${qs.toString()}`,
+          {},
+          3000
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.warnings)) {
+            return data.warnings as RouteCommunityWarning[];
+          }
+        }
+      } catch {}
+    }
+
+    // Offline fallback: match against locally cached community reports
+    try {
+      const { appStorage } = require('./storage');
+      const cached: IncidentReport[] = await appStorage.loadCachedReports();
+      return matchReportsAgainstRouteLocal(cached, params);
+    } catch {
+      return [];
+    }
   },
 
   async fetchSentMessages() {
@@ -420,6 +567,92 @@ export const api = {
     return localLogs;
   }
 };
+
+function matchReportsAgainstRouteLocal(
+  reports: IncidentReport[],
+  params: {
+    originLat: number;
+    originLng: number;
+    destLat: number;
+    destLng: number;
+    originName?: string;
+    destName?: string;
+    radiusM?: number;
+  }
+): RouteCommunityWarning[] {
+  const radius = params.radiusM ?? 600;
+  const genericWords = new Set([
+    'delhi', 'new', 'ncr', 'india', 'road', 'marg', 'street', 'lane', 'area',
+    'near', 'station', 'metro', 'market', 'sector', 'block', 'south', 'north',
+    'east', 'west', 'central', 'old', 'phase', 'nagar', 'vihar', 'park',
+    'location', 'origin', 'destination', 'current',
+  ]);
+  const extractKw = (text?: string) =>
+    (text || '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !genericWords.has(w));
+
+  const keywords = Array.from(new Set([...extractKw(params.originName), ...extractKw(params.destName)]));
+
+  const distM = (lat1: number, lng1: number, lat2: number, lng2: number) => {
+    const r = 6371000;
+    const toRad = (v: number) => (v * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
+  const segDistM = (plat: number, plng: number, alat: number, alng: number, blat: number, blng: number) => {
+    const cosLat = Math.cos((((alat + blat + plat) / 3) * Math.PI) / 180);
+    const mx = 111320 * cosLat;
+    const my = 111320;
+    const ax = alng * mx, ay = alat * my;
+    const bx = blng * mx, by = blat * my;
+    const px = plng * mx, py = plat * my;
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  };
+
+  const matches: RouteCommunityWarning[] = [];
+  for (const r of reports) {
+    const dO = distM(params.originLat, params.originLng, r.lat, r.lng);
+    const dD = distM(params.destLat, params.destLng, r.lat, r.lng);
+    const dS = segDistM(r.lat, r.lng, params.originLat, params.originLng, params.destLat, params.destLng);
+
+    let reason: string | null = null;
+    if (dO <= radius) reason = `Near origin (${Math.round(dO)}m away)`;
+    else if (dD <= radius) reason = `Near destination (${Math.round(dD)}m away)`;
+    else if (dS <= radius) reason = `Along your route (${Math.round(dS)}m from path)`;
+    else {
+      const hay = `${r.address_label || ''} ${r.description || ''}`.toLowerCase();
+      for (const kw of keywords) {
+        if (hay.includes(kw)) {
+          reason = `Community report mentions '${kw}'`;
+          break;
+        }
+      }
+    }
+
+    if (reason) {
+      matches.push({
+        ...r,
+        match_reason: reason,
+        distance_m: Math.round(Math.min(dO, dD, dS)),
+      });
+    }
+  }
+
+  return matches.sort(
+    (a, b) => b.severity - a.severity || b.confirmations_count - a.confirmations_count
+  );
+}
 
 async function fetchRealOsrmRoutes(
   origin: { lat: number; lng: number },

@@ -9,7 +9,7 @@ export interface StoredUserProfile {
   email: string;
   avatarUrl?: string;
   isAuthenticated?: boolean;
-  authProvider?: 'google' | 'phone' | 'email' | 'demo' | null;
+  authProvider?: 'google' | 'phone' | 'email' | null;
   normalPin: string;
   duressPin: string;
   checkInTimeout: number; // in seconds, default 60 (1 minute)
@@ -42,9 +42,10 @@ export interface StoredPastTrip {
   created_at: string;
 }
 
-const PROFILE_KEY = 'saferoute_user_profile_v2';
+const PROFILE_KEY = 'saferoute_user_profile_v3';
 const MESSAGES_KEY = 'saferoute_sent_messages_v2';
 const TRIPS_KEY = 'saferoute_user_past_trips_v1';
+const REPORTS_CACHE_KEY = 'saferoute_community_reports_cache_v1';
 
 class StorageService {
   private memoryFallback: Record<string, string> = {};
@@ -212,6 +213,20 @@ class StorageService {
 
   async clearPastTrips(): Promise<void> {
     await this.removeItem(TRIPS_KEY);
+  }
+
+  async loadCachedReports(): Promise<any[]> {
+    try {
+      const raw = await this.getItem(REPORTS_CACHE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return [];
+  }
+
+  async saveCachedReports(reports: any[]): Promise<void> {
+    try {
+      await this.setItem(REPORTS_CACHE_KEY, JSON.stringify(reports.slice(0, 100)));
+    } catch {}
   }
 }
 
